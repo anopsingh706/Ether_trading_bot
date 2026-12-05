@@ -194,7 +194,13 @@ module.exports = {
   // 15d backtests (2026-10-17): all three beat 'breakeven'; regime + timestop-1h were
   // top-3 in both a falling and a rising window. Absolute P&L there is optimistic.
   EXIT_MODE:         (process.env.BOT_EXIT_MODE || 'classic').trim().toLowerCase(),
+  // 'swing'     = wide trail (set BOT_ATR_EXIT_MULT ≈ 8) above break-even, a fixed stop
+  //               SWING_STOP_PCT below the entry, NO break-even exit and NO underwater cut.
+  //               With entry ×5 ATR + chase cap 0.5: the only setup positive in Sep, Oct AND
+  //               the unseen Nov 1–Dec 4 (1s-tick backtest, 2026-12-05).
   TIME_STOP_H:       num(process.env.BOT_TIME_STOP_H, 1),            // 'timestop': max hours underwater
+  SWING_STOP_PCT:    num(process.env.BOT_SWING_STOP_PCT, 1),          // 'swing': stop-loss % below entry
+  MAX_CHASE_ATR:     num(process.env.BOT_MAX_CHASE_ATR, 0),           // skip buys > this ×ATR past the trigger (0 = off)
   REGIME_CONFIRM_MS: num(process.env.BOT_REGIME_CONFIRM_MS, 60000),  // 'regime': downtrend must persist this long
   DISASTER_STOP_PCT: num(process.env.BOT_DISASTER_STOP_PCT, 5),   // % below entry; 0 = off (⚠️ 30d test froze 719h holding −17%)
   BE_BUFFER_PCT:     num(process.env.BOT_BE_BUFFER_PCT, 0.1),     // margin above true breakeven (covers gas + rounding)
@@ -325,7 +331,7 @@ module.exports = {
 
 // Exit modes that share the break-even machinery (disaster stop, trail above BE, BE
 // floor) and differ only in how an underwater position is handled.
-module.exports.FLOOR_EXIT_MODES = ['breakeven', 'instant', 'timestop', 'regime'];
+module.exports.FLOOR_EXIT_MODES = ['breakeven', 'instant', 'timestop', 'regime', 'swing'];
 if (![...module.exports.FLOOR_EXIT_MODES, 'classic'].includes(module.exports.EXIT_MODE)) {
   throw new Error(`BOT_EXIT_MODE="${module.exports.EXIT_MODE}" is not valid — use classic | breakeven | instant | timestop | regime`);
 }

@@ -125,15 +125,25 @@ class StrategyEngine {
   }
 
   // Option B trend filter: rolling moving average; "uptrend" = price at/above the MA.
+  // TIME-weighted (each price counts for as long as it was the current price), so a burst
+  // of Swap-event ticks can't outweigh a quiet minute; and only "ready" once a FULL window
+  // of real time has been seen — not after 20 ticks (≈20 s) after a restart.
   _updateTrend(price) {
     const ts = Date.now();
+    if (this._trendSince == null) this._trendSince = ts;
     this.priceHist.push({ p: price, ts });
     const cutoff = ts - cfg.TREND_WINDOW_MS;
-    while (this.priceHist.length && this.priceHist[0].ts < cutoff) this.priceHist.shift();
-    const n = this.priceHist.length;
-    if (n === 0) { this.lastTrend = { ready: false, ma: null, up: false }; return this.lastTrend; }
-    const ma = this.priceHist.reduce((sum, x) => sum + x.p, 0) / n;
-    this.lastTrend = { ready: n >= cfg.TREND_MIN_SAMPLES, ma, up: price >= ma };
+    // keep ONE sample from before the window: it was the price when the window began
+    while (this.priceHist.length > 1 && this.priceHist[1].ts <= cutoff) this.priceHist.shift();
+    const h = this.priceHist, n = h.length;
+    let sum = 0, dur = 0;
+    for (let i = 0; i < n; i++) {
+      const from = Math.max(h[i].ts, cutoff), to = i + 1 < n ? h[i + 1].ts : ts;
+      if (to > from) { sum += h[i].p * (to - from); dur += to - from; }
+    }
+    const ma = dur > 0 ? sum / dur : price;
+    const ready = n >= cfg.TREND_MIN_SAMPLES && ts - this._trendSince >= cfg.TREND_WINDOW_MS;
+    this.lastTrend = { ready, ma, up: price >= ma };
     return this.lastTrend;
   }
 
@@ -203,13 +213,25 @@ class StrategyEngine {
       }
     }
 
+    // 1b) 'swing': fixed stop SWING_STOP_PCT below the entry — the only loss exit.
+    if (cfg.EXIT_MODE === 'swing' && s.entryPrice != null && rawPrice <= s.entryPrice * (1 - cfg.SWING_STOP_PCT / 100)) {
+      logger.note(`Swing stop: ${rawPrice.toFixed(2)} ≤ entry ${s.entryPrice.toFixed(2)} −${cfg.SWING_STOP_PCT}% — selling`);
+      await this._act('SELL', p, 'stop');
+      return;
+    }
+
     // 2) armed (peak ≥ floor): trail the peak, floored at BE−ε
     if (s.anchorPrice >= floor) {
       const trail = s.anchorPrice - this._exitDelta(s.anchorPrice);
       if (trail >= floor && p <= trail) { await this._act('SELL', p); return; } // profit-take
-      if (p <= floor) await this._act('SELL', p, 'breakeven');                  // faded → out at ≈BE
+      // faded → out at ≈BE. Not in 'swing': it keeps the trade open (only the stop or the
+      // trail can close it) — the +3¢ break-even exits were what capped the old wins.
+      if (p <= floor && cfg.EXIT_MODE !== 'swing') await this._act('SELL', p, 'breakeven');
       return;
     }
+
+    // 'swing' has no underwater cut: below entry it holds until the stop or a recovery.
+    if (cfg.EXIT_MODE === 'swing') return;
 
     // 3) underwater — 'instant' / 'timestop' / 'regime' cut here; 'breakeven' holds.
     if (cfg.EXIT_MODE !== 'breakeven') {
@@ -387,7 +409,7 @@ class StrategyEngine {
     if (now - this._lastTrendLog > 30000) {
       this._lastTrendLog = now;
       logger.note(!trend.ready
-        ? `Trend filter warming up (${this.priceHist.length}/${cfg.TREND_MIN_SAMPLES} ticks) — staying in cash`
+        ? `Trend filter warming up (${Math.floor((Date.now() - (this._trendSince || Date.now())) / 60000)}/${Math.round(cfg.TREND_WINDOW_MS / 60000)} min of price history) — staying in cash`
         : `Trend filter: downtrend (price ${price.toFixed(2)} < MA ${trend.ma.toFixed(2)}) — staying in cash`);
     }
     return true;
@@ -415,6 +437,25 @@ class StrategyEngine {
       const trigger = s.anchorPrice + this._entryDelta(s.anchorPrice);
 
       if (p >= trigger) {
+        // CHASE CAP: a buy is only worth taking near the level that triggered it. If the
+        // price already ran more than MAX_CHASE_ATR×ATR past the trigger (the gates held
+        // the buy back while it rose), skip it and re-anchor here → a fresh dip + bounce
+        // is needed. Live data (Nov 2026): median buy fired $5.41 above the low, p90 $25.
+        if (cfg.MAX_CHASE_ATR > 0 && this.volume) {
+          const a = this.volume.atr();
+          if (a.ready && p > trigger + cfg.MAX_CHASE_ATR * a.atr) {
+            const now = Date.now();
+            if (now - (this._lastChaseLog || 0) > 30000) {
+              this._lastChaseLog = now;
+              logger.note(`Late buy skipped: ${p.toFixed(2)} is $${(p - trigger).toFixed(2)} past the trigger ${trigger.toFixed(2)} (cap ${cfg.MAX_CHASE_ATR}×ATR = $${(cfg.MAX_CHASE_ATR * a.atr).toFixed(2)}) — waiting for a fresh bounce`);
+            }
+            s.anchorPrice = p;
+            s.anchorUpdatedAt = new Date();
+            await state.persistAnchor(s);
+            this._pendingEntry = null;
+            return;
+          }
+        }
         // Above the breakout level. FAKE-SPIKE FILTER: require the smoothed price to
         // HOLD above the trigger for ENTRY_CONFIRM_MS before buying. A pop that fades
         // back below the trigger (handled in the else branch) is skipped.

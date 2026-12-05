@@ -37,9 +37,11 @@ async function main() {
   console.log(`   smoothing : ${cfg.SMOOTHING ? 'EMA ~' + Math.round(cfg.SMOOTHING_MS / 1000) + 's (decisions on smoothed price)' : 'off (raw ticks)'}`);
   console.log(`   guards    : minNetProfit=${cfg.MIN_NET_PROFIT} USDC | slippageAlert=${cfg.SLIPPAGE_ALERT_BPS}bps${cfg.SLIPPAGE_HALT ? ' (HALT on)' : ''}`);
   console.log(`   swap safe : minOut slip ${(cfg.SLIPPAGE_TOLERANCE * 100).toFixed(2)}%→${(cfg.SLIPPAGE_MAX * 100).toFixed(2)}% (ATR-adaptive ×${cfg.SLIPPAGE_ATR_MULT}) | revert backoff ${Math.round(cfg.REVERT_BACKOFF_MS / 1000)}s`);
-  console.log(`   trend flt : ${cfg.TREND_FILTER ? 'ON' : 'off'} — only buys in an uptrend (MA window ${Math.round(cfg.TREND_WINDOW_MS / 60000)}min)`);
+  console.log(`   trend flt : ${cfg.TREND_FILTER ? 'ON' : 'off'} — only buys in an uptrend (time-weighted MA ${Math.round(cfg.TREND_WINDOW_MS / 60000)}min, ready after a full window)`);
+  console.log(`   chase cap : ${cfg.MAX_CHASE_ATR > 0 ? `skip buys > ${cfg.MAX_CHASE_ATR}×ATR past the trigger (re-anchor)` : 'off'}`);
   if (cfg.EXIT_MODE !== 'classic' && cfg.EXIT_MODE !== 'breakeven') {
     const rule = cfg.EXIT_MODE === 'instant' ? 'sell the moment price < entry'
+      : cfg.EXIT_MODE === 'swing' ? `hold; stop ${cfg.SWING_STOP_PCT}% below entry, no break-even exit`
       : cfg.EXIT_MODE === 'timestop' ? `sell if still below entry after ${cfg.TIME_STOP_H}h`
       : `sell when below entry AND trend down for ${Math.round(cfg.REGIME_CONFIRM_MS / 1000)}s`;
     console.log(`   exits     : ${cfg.EXIT_MODE.toUpperCase()} mode — underwater: ${rule} | trail above BE+${cfg.BE_BUFFER_PCT}% | ε-tol ${cfg.BE_TOLERANCE_PCT}% | disaster stop ${cfg.DISASTER_STOP_PCT > 0 ? cfg.DISASTER_STOP_PCT + '%' : 'off'}`);
