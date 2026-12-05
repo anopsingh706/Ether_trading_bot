@@ -140,8 +140,10 @@ class Dex {
       tokenIn, tokenOut, fee: cfg.POOL_FEE, recipient: this.wallet.address,
       amountIn, amountOutMinimum: minOut, sqrtPriceLimitX96: 0n,
     };
-    logger.line('   submitting swap…');
-    const tx = await this.router.exactInputSingle(params);
+    const gasEst = await this.router.exactInputSingle.estimateGas(params);
+    const gasLimit = (gasEst * BigInt(Math.round(cfg.GAS_LIMIT_MULT * 100))) / 100n;
+    logger.line(`   submitting swap… (gas limit ${gasLimit} = est ${gasEst} × ${cfg.GAS_LIMIT_MULT})`);
+    const tx = await this.router.exactInputSingle(params, { gasLimit });
     logger.line(`   swap tx: ${tx.hash}  →  ${SCAN}${tx.hash}`);
     const receipt = await tx.wait();
     const gas = await this._gasUSD(receipt, await nativePriceUSD());

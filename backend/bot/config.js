@@ -244,6 +244,10 @@ module.exports = {
   // pause new swap attempts this long instead of retrying every tick (the 2026-07-02
   // incident: 5 back-to-back minOut reverts in one fast move = pure wasted gas).
   REVERT_BACKOFF_MS:  num(process.env.BOT_REVERT_BACKOFF_MS, 60000),
+  // Swap gas limit = estimate × this. The pool can move between estimate and execution
+  // (more ticks crossed → more gas); with no margin 10/98 swaps ran out of gas (Nov 2026).
+  // Only gas actually used is paid, so the margin itself costs nothing.
+  GAS_LIMIT_MULT:     num(process.env.BOT_GAS_LIMIT_MULT, 1.5),
 
   // Adaptive slippage: in fast markets the pool moves >0.15% between quote and landing,
   // so a fixed tight minOut reverts every attempt. Tolerance = max(base, 1m-ATR% × MULT),
