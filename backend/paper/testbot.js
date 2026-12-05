@@ -49,7 +49,6 @@ const logger = require('../bot/logger');
 const circuitBreaker = require('../bot/circuitBreaker');
 const PriceFeed = require('../bot/priceFeed');
 const VolumeFeed = require('../bot/volumeFeed');
-const StrategyEngine = require('../bot/strategyEngine');
 const paperState = require('./paperState');
 const paperExec = require('./paperExecution');
 const { verifyPassword } = require('../dashboard/passwords');
@@ -61,6 +60,8 @@ const COOKIE = process.env.PAPER_COOKIE || 'eps';      // live uses 'eds' — ne
 const SECURE_COOKIE = String(process.env.PAPER_COOKIE_SECURE || 'true').toLowerCase() !== 'false';
 const SESSION_H = 12;
 const LABEL = process.env.PAPER_LABEL || 'PAPER TEST';
+const ENGINE = (process.env.PAPER_ENGINE || 'strategy').trim().toLowerCase();   // 'strategy' (real engine) | 'simple'
+const SIMPLE = ENGINE === 'simple';
 const USERS = [
   { role: 'admin',  name: (process.env.DASH_ADMIN_USER || '').trim(),  hash: (process.env.DASH_ADMIN_HASH || '').trim() },
   { role: 'viewer', name: (process.env.DASH_VIEWER_USER || '').trim(), hash: (process.env.DASH_VIEWER_HASH || '').trim() },
@@ -71,13 +72,13 @@ if (!USERS.length) { console.error('[paper] no dashboard users — copy DASH_ADM
 
 // ── engine + feeds ────────────────────────────────────────────────────────────
 const feed = new PriceFeed();
-const volume = (cfg.VOLUME_FILTER || cfg.ATR_FILTER || cfg.RSI_FILTER || cfg.ATR_ENTRY_MULT > 0) ? new VolumeFeed() : null;
-const engine = new StrategyEngine(feed, volume);
+const volume = !SIMPLE && (cfg.VOLUME_FILTER || cfg.ATR_FILTER || cfg.RSI_FILTER || cfg.ATR_ENTRY_MULT > 0) ? new VolumeFeed() : null;
+const engine = SIMPLE ? new (require('./simpleEngine'))(feed) : new (require('../bot/strategyEngine'))(feed, volume);
 paperExec.setFeed(feed);
 let S = null;
 
 const triggersFrom = (s) => ({
-  mode: s.ctlTriggerMode === 'atr' || s.ctlTriggerMode === 'manual' ? s.ctlTriggerMode : cfg.TRIGGER_MODE,
+  mode: SIMPLE ? 'manual' : s.ctlTriggerMode === 'atr' || s.ctlTriggerMode === 'manual' ? s.ctlTriggerMode : cfg.TRIGGER_MODE,
   entryUsd: s.ctlEntryUsd != null ? s.ctlEntryUsd : cfg.TRIGGER_ENTRY_USD,
   exitUsd: s.ctlExitUsd != null ? s.ctlExitUsd : cfg.TRIGGER_EXIT_USD,
 });
@@ -85,6 +86,15 @@ const safe = (f) => { try { const v = f(); return isFinite(v) ? v : null; } catc
 const fmt = (n) => (n == null ? '—' : Number(n).toFixed(2));
 
 function statusLine() {
+  if (SIMPLE) {
+    const s = S, holding = s.position === 'IN_WETH';
+    const unreal = holding && feed.lastPrice ? (s.feesOn ? feed.lastPrice * s.entryWeth - s.entryUsdt : feed.lastPrice * s.grossWeth - s.grossEntry) : null;
+    const next = holding
+      ? `SELL≤${fmt(Math.max(s.anchorPrice - engine._exitDelta(), s.entryRaw != null ? s.entryRaw - engine.stopUsd : -Infinity))} (trail ${fmt(s.anchorPrice - engine._exitDelta())} / stop ${fmt(s.entryRaw - engine.stopUsd)})`
+      : `BUY≥${fmt(s.anchorPrice + engine._entryDelta())}`;
+    const pnl = s.feesOn ? s.cumulativePnl : s.grossPnl;
+    return `${holding ? '⏳ HOLDING' : '⏳ WAITING'} | last ${fmt(feed.lastPrice)} | ${holding ? 'peak' : 'low'} ${fmt(s.anchorPrice)} | next ${next} | ${holding ? 'unreal ' + (unreal >= 0 ? '+' : '') + fmt(unreal) : 'flat'} | RT ${s.roundTrips} | PnL ${pnl >= 0 ? '+' : ''}${fmt(pnl)} (fees ${s.feesOn ? 'ON' : 'OFF'})${s.ctlPaused ? ' ⏸PAUSED' : ''} | PAPER`;
+  }
   const s = S, tr = engine.lastTrend || {};
   const holding = s.position === 'IN_WETH';
   const eD = s.anchorPrice != null ? safe(() => engine._entryDelta(s.anchorPrice)) : null;
@@ -108,10 +118,17 @@ const page = (n) => {
   if (n === 'app.js') {   // paper wallet has no gas balance: show USDC / WETH only
     t = t.replace("· gas ${w.native.toFixed(5)} ETH${w.native < 0.0002 ? ' ⚠ low' : ''}`", "${w.native != null ? `· gas ${w.native.toFixed(5)} ETH` : '· paper'}`");
   }
+  if (n === 'index.html') {
+    t = t.replace('<button id="bSell"', '<button id="bFee" class="btn">💲 Fees: …</button>\n      <button id="bSell"')
+         .replace('<script src="/app.js" defer></script>', '<script src="/app.js" defer></script>\n<script src="/paper.js" defer></script>')
+         .replace('<p id="ctlMsg" class="msg"></p>', '<p id="feeInfo" class="muted small"></p>\n    <p id="ctlMsg" class="msg"></p>');
+    if (SIMPLE) t = t.replace(/No trades yet — [^<]*/, `No trades yet — simple strategy: buy when the price rises the buy $ off the low, sell when it falls the sell $ off the peak, or $${Number(process.env.PAPER_STOP_USD || 0.5).toFixed(2)} below the buy.`);
+  }
   if (n === 'app.css') t += '\n.paper-tag { background: #b45309; color: #fff; }\n';
   return t;
 };
-const FILES = { 'index.html': page('index.html'), 'login.html': page('login.html'), 'app.js': page('app.js'), 'app.css': page('app.css') };
+const FILES = { 'index.html': page('index.html'), 'login.html': page('login.html'), 'app.js': page('app.js'), 'app.css': page('app.css'),
+  'paper.js': fs.readFileSync(path.join(__dirname, 'paper.js'), 'utf8') };
 
 const b64u = (b) => Buffer.from(b).toString('base64url');
 const sign = (d) => crypto.createHmac('sha256', SECRET).update(d).digest('base64url');
@@ -140,6 +157,8 @@ const sameOrigin = (req) => { const site = req.headers['sec-fetch-site']; if (si
 function status() {
   const s = S, price = feed.lastPrice || null;
   const midnight = new Date(); midnight.setUTCHours(0, 0, 0, 0);
+  const F = s.feesOn !== false;
+  const P = (o) => (F ? o.profit : o.profitGross);
   const today = s.trades.filter((o) => o.side === 'SELL' && new Date(o.at) >= midnight);
   const T = triggersFrom(s);
   return {
@@ -147,15 +166,18 @@ function status() {
     bot: { alive: true, halted: !!engine.halted, stopped: false, lastSeenS: 0, version: `${pkg.version}-paper`, exitMode: cfg.EXIT_MODE, stale: feed.isStale(), line: statusLine(), lastError: engine.lastError || null },
     price,
     position: s.position, entryPrice: s.entryPrice, entryWeth: s.entryWeth, entryUsdt: s.entryUsdt, entryAt: s.entryAt,
-    unrealized: s.position === 'IN_WETH' && price ? price * s.entryWeth - s.entryUsdt : null,
-    pnl: { all: s.cumulativePnl || 0, today: today.reduce((a, o) => a + (o.profit || 0), 0), todayTrades: today.length, wins: s.wins || 0, losses: s.losses || 0, roundTrips: s.roundTrips || 0 },
-    breaker: { enabled: cfg.CB_ENABLED, tripped: !!s.cbTripped, reason: s.cbReason, detail: s.cbDetail, at: s.cbTrippedAt, text: circuitBreaker.status(s),
+    unrealized: s.position === 'IN_WETH' && price ? (F ? price * s.entryWeth - s.entryUsdt : price * s.grossWeth - s.grossEntry) : null,
+    pnl: { all: (F ? s.cumulativePnl : s.grossPnl) || 0, today: today.reduce((a, o) => a + (P(o) || 0), 0), todayTrades: today.length,
+      wins: (F ? s.wins : s.gWins) || 0, losses: (F ? s.losses : s.gLosses) || 0, roundTrips: s.roundTrips || 0 },
+    fees: { on: F, paid: s.feesPaid || 0, poolPct: paperExec.FEE * 100, gasUsd: paperExec.GAS, fillDelayS: paperExec.DELAY_MS / 1000 },
+    breaker: { enabled: SIMPLE ? false : cfg.CB_ENABLED, tripped: !!s.cbTripped, reason: s.cbReason, detail: s.cbDetail, at: s.cbTrippedAt, text: circuitBreaker.status(s),
       limits: { consec: cfg.CB_MAX_CONSEC_LOSSES, daily: cfg.CB_MAX_DAILY_LOSS_USD, drawdown: cfg.CB_MAX_DRAWDOWN_USD } },
     control: { paused: !!s.ctlPaused, sellPending: false, cbResetPending: false, unhaltPending: false },
     triggers: { ...T, inForce: { entry: s.anchorPrice != null ? safe(() => engine._entryDelta(s.anchorPrice)) : null, exit: s.anchorPrice != null ? safe(() => engine._exitDelta(s.anchorPrice)) : null }, min: cfg.TRIGGER_MIN_USD, max: cfg.TRIGGER_MAX_USD },
     log: (s.ctlLog || []).slice(-20).reverse(),
-    trades: s.trades.slice(0, 40),
-    wallet_balance: { usdc: s.paperUsdc, weth: s.paperWeth, native: null, total: s.paperUsdc + s.paperWeth * (price || 0) },
+    trades: s.trades.slice(0, 40).map((o) => (F ? o : { ...o, usdc: o.usdcGross, weth: o.wethGross, profit: o.profitGross, pct: o.pctGross })),
+    wallet_balance: F ? { usdc: s.paperUsdc, weth: s.paperWeth, native: null, total: s.paperUsdc + s.paperWeth * (price || 0) }
+                      : { usdc: s.grossUsdc, weth: s.grossWeth, native: null, total: s.grossUsdc + s.grossWeth * (price || 0) },
   };
 }
 
@@ -169,11 +191,13 @@ async function command(user, action, body) {
     s.ctlPaused = true;
   } else if (action === 'cbreset') circuitBreaker.reset(s);
   else if (action === 'unhalt') engine.halted = false;
+  else if (action === 'fees') { s.feesOn = !!body.on; action = `fees → ${s.feesOn ? 'ON (deducted)' : 'OFF (not deducted)'}`; }
   else if (action === 'triggers') {
     const mode = body.mode === 'atr' ? 'atr' : body.mode === 'manual' ? 'manual' : null;
     const val = (v) => { const n = Math.round(Number(v) * 100) / 100; return isFinite(n) && n >= cfg.TRIGGER_MIN_USD && n <= cfg.TRIGGER_MAX_USD ? n : null; };
     const e = val(body.entryUsd), x = val(body.exitUsd);
     if (!mode) return 'mode must be manual or atr';
+    if (SIMPLE && mode === 'atr') return 'the simple strategy uses fixed $ triggers — choose Manual $';
     if (mode === 'manual' && (e == null || x == null)) return `trigger must be between $${cfg.TRIGGER_MIN_USD} and $${cfg.TRIGGER_MAX_USD}`;
     s.ctlTriggerMode = mode; if (mode === 'manual') { s.ctlEntryUsd = e; s.ctlExitUsd = x; }
     engine.triggers = triggersFrom(s);
@@ -190,6 +214,7 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     const sess = readSession(req);
     if (req.method === 'GET' && url.pathname === '/app.js') return send(res, 200, FILES['app.js'], 'text/javascript; charset=utf-8');
+    if (req.method === 'GET' && url.pathname === '/paper.js') return send(res, 200, FILES['paper.js'], 'text/javascript; charset=utf-8');
     if (req.method === 'GET' && url.pathname === '/app.css') return send(res, 200, FILES['app.css'], 'text/css; charset=utf-8');
     if (req.method === 'POST' && url.pathname === '/login') {
       const ip = clientIp(req);
@@ -225,7 +250,9 @@ const server = http.createServer(async (req, res) => {
   console.log('────────────────────────────────────────────────────────────');
   console.log(`🧪 Eather PAPER test bot — v${pkg.version}-paper (env ${ENV_FILE})`);
   console.log(`   money     : PAPER $${paperState.CAPITAL} — no wallet, no database, no blockchain RPC`);
-  console.log(`   strategy  : exit ${cfg.EXIT_MODE} | trigger ${cfg.TRIGGER_MODE === 'atr' ? `ATR ×${cfg.ATR_ENTRY_MULT}/×${cfg.ATR_EXIT_MULT}` : `$${cfg.TRIGGER_ENTRY_USD}/$${cfg.TRIGGER_EXIT_USD}`} | chase ${cfg.MAX_CHASE_ATR || 'off'} | stop ${cfg.EXIT_MODE === 'swing' ? cfg.SWING_STOP_PCT + '%' : '—'} | RSI ${cfg.RSI_FILTER ? '≤' + cfg.RSI_MAX_ENTRY : 'off'} | trend ${cfg.TREND_FILTER ? 'on' : 'off'} | volume ${cfg.VOLUME_FILTER ? 'on' : 'off'} | breaker ${cfg.CB_ENABLED ? 'on' : 'off'}`);
+  if (SIMPLE) console.log(`   strategy  : SIMPLE — raw ticks, no filters | buy +$ off the low, sell −$ off the peak (dashboard trigger) | stop −$${Number(process.env.PAPER_STOP_USD || 0.5)} below the buy`);
+  else console.log(`   strategy  : exit ${cfg.EXIT_MODE} | trigger ${cfg.TRIGGER_MODE === 'atr' ? `ATR ×${cfg.ATR_ENTRY_MULT}/×${cfg.ATR_EXIT_MULT}` : `$${cfg.TRIGGER_ENTRY_USD}/$${cfg.TRIGGER_EXIT_USD}`} | chase ${cfg.MAX_CHASE_ATR || 'off'} | stop ${cfg.EXIT_MODE === 'swing' ? cfg.SWING_STOP_PCT + '%' : '—'} | RSI ${cfg.RSI_FILTER ? '≤' + cfg.RSI_MAX_ENTRY : 'off'} | trend ${cfg.TREND_FILTER ? 'on' : 'off'} | volume ${cfg.VOLUME_FILTER ? 'on' : 'off'} | breaker ${cfg.CB_ENABLED ? 'on' : 'off'}`);
+  console.log(`   fills     : market price ${paperExec.DELAY_MS / 1000}s after the signal | fees ${paperExec.FEE * 100}% pool + $${paperExec.GAS} gas per swap (dashboard switch: show with/without)`);
   console.log(`   prices    : Binance ${cfg.WS_SYMBOL} (pool price not used — zero RPC)`);
   console.log('────────────────────────────────────────────────────────────');
   await engine.init();
