@@ -12,6 +12,7 @@ function fresh() {
   return {
     position: 'IN_USDT', anchorPrice: null, cumulativePnl: 0, roundTrips: 0, wins: 0, losses: 0,
     paperUsdc: CAPITAL, paperWeth: 0, paperGasUsd: 0, startedAt: new Date(), trades: [], ctlLog: [],
+    ctlPaused: String(process.env.PAPER_START_PAUSED || 'false').toLowerCase() === 'true',  // fresh account only
   };
 }
 
