@@ -21,6 +21,7 @@
     "deploy:env": "node deploy/make-server-env.js",
     "cb:reset": "node bot/cbReset.js",
     "dashboard": "node dashboard/server.js",
+    "paper": "node paper/testbot.js",
     "dash:user": "node dashboard/makeUser.js",
     "repair:trades": "node bot/repairTrades.js"
   },
