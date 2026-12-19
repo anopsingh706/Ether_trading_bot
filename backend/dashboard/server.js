@@ -35,6 +35,11 @@ const HOST = process.env.DASH_HOST || '127.0.0.1';
 const SECRET = (process.env.DASH_SECRET || '').trim();
 const SECURE_COOKIE = String(process.env.DASH_COOKIE_SECURE || 'true').toLowerCase() !== 'false';
 const SESSION_H = Number(process.env.DASH_SESSION_HOURS || 12);
+// Optional (off by default): cookie name, so a second dashboard on the same domain keeps its own
+// login, and a coloured label shown next to the title (e.g. DASH_LABEL="Original Bot").
+const COOKIE = (process.env.DASH_COOKIE || 'eds').replace(/[^A-Za-z0-9_-]/g, '') || 'eds';
+const LABEL = (process.env.DASH_LABEL || '').replace(/[<>&"]/g, '').trim();
+const LABEL_COLOR = /^#[0-9a-fA-F]{3,8}$/.test(process.env.DASH_LABEL_COLOR || '') ? process.env.DASH_LABEL_COLOR : '#15803d';
 const USERS = [
   { role: 'admin',  name: (process.env.DASH_ADMIN_USER || '').trim(),  hash: (process.env.DASH_ADMIN_HASH || '').trim() },
   { role: 'viewer', name: (process.env.DASH_VIEWER_USER || '').trim(), hash: (process.env.DASH_VIEWER_HASH || '').trim() },
@@ -51,7 +56,7 @@ function makeSession(user) {
   return `${body}.${sign(body)}`;
 }
 function readSession(req) {
-  const m = /(?:^|;\s*)eds=([^;]+)/.exec(req.headers.cookie || '');
+  const m = new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`).exec(req.headers.cookie || '');
   if (!m) return null;
   const [body, sig] = m[1].split('.');
   if (!body || !sig) return null;
@@ -63,7 +68,7 @@ function readSession(req) {
     return s;
   } catch { return null; }
 }
-const cookie = (v, maxAgeS) => `eds=${v}; HttpOnly; Path=/; SameSite=Strict; Max-Age=${maxAgeS}${SECURE_COOKIE ? '; Secure' : ''}`;
+const cookie = (v, maxAgeS) => `${COOKIE}=${v}; HttpOnly; Path=/; SameSite=Strict; Max-Age=${maxAgeS}${SECURE_COOKIE ? '; Secure' : ''}`;
 
 // ── login rate limit: 5 failures per IP per 15 min ────────────────────────────
 const fails = new Map();
@@ -105,7 +110,18 @@ function sameOrigin(req) {
   return !o || o === `https://${req.headers.host}` || o === `http://${req.headers.host}`;
 }
 const PUB = path.join(__dirname, 'public');
-const file = (n) => fs.readFileSync(path.join(PUB, n));
+const file = (n) => {
+  const raw = fs.readFileSync(path.join(PUB, n));
+  if (!LABEL) return raw;                       // default: files served exactly as on disk
+  let s = raw.toString();
+  if (n === 'index.html' || n === 'login.html') {
+    s = s.replace(/<title>Eather bot/, `<title>${LABEL}`)
+         .replace('Eather bot <span id="chain"', `<span class="tag label-tag">${LABEL}</span> <span id="chain"`)
+         .replace('<h1>Eather bot</h1>', `<h1><span class="tag label-tag">${LABEL}</span></h1>`);
+  }
+  if (n === 'app.css') s += `\n.label-tag { background: ${LABEL_COLOR}; color: #fff; font-size: 1.05em; }\n`;
+  return s;
+};
 
 // ── data ──────────────────────────────────────────────────────────────────────
 let walletCache = { at: 0, v: null };

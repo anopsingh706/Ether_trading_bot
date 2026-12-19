@@ -90,6 +90,13 @@ async function finalize(side, s, price, extreme, amount, quantity, realized, met
       if (profit >= 0) s.wins = (s.wins || 0) + 1;
       else s.losses = (s.losses || 0) + 1;
       circuitBreaker.onTradeClosed(s, profit); // may stop new buys (persisted below with the trade)
+      // opt-in capital floor (BOT_CAPITAL_FLOOR_USD; off by default): all-in, so the USDC
+      // received from this sell is the whole trading capital now.
+      if (cfg.CB_ENABLED && cfg.CAPITAL_FLOOR_USD > 0 && amount <= cfg.CAPITAL_FLOOR_USD && !s.cbTripped) {
+        Object.assign(s, { cbTripped: true, cbReason: 'floor', cbTrippedAt: new Date(),
+          cbDetail: `capital $${amount.toFixed(2)} ≤ floor $${cfg.CAPITAL_FLOOR_USD} — stopped for good` });
+        logger.warn(`⛔ CAPITAL FLOOR reached: $${amount.toFixed(2)} USDC ≤ $${cfg.CAPITAL_FLOOR_USD} — no new buys (reset by hand)`);
+      }
     } else {
       logger.note('SELL with no recorded entry — profit unknown for this trade');
     }

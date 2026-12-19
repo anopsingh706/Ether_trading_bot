@@ -290,6 +290,9 @@ module.exports = {
   CB_MAX_CONSEC_LOSSES:  num(process.env.BOT_CB_MAX_CONSEC_LOSSES, 5),    // losing round trips in a row
   CB_MAX_DAILY_LOSS_USD: num(process.env.BOT_CB_MAX_DAILY_LOSS_USD, 2),   // realized loss in one UTC day
   CB_MAX_DRAWDOWN_USD:   num(process.env.BOT_CB_MAX_DRAWDOWN_USD, 5),     // drop of realized P&L from its best level
+  // Capital floor (opt-in, 0 = off): after a SELL, if the USDC received is ≤ this, trip the
+  // breaker for good (reason 'floor') — no new buys until reset by hand. Needs CB_ENABLED.
+  CAPITAL_FLOOR_USD:     num(process.env.BOT_CAPITAL_FLOOR_USD, 0),
 
   // ── Tokens / chain ───────────────────────────────────────────────────────────
   CHAIN, CHAIN_ID: C.chainId, CHAIN_NAME: C.name, DEX_NAME: C.dex,
