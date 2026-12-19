@@ -169,7 +169,7 @@ async function status() {
       entryUsd: s.ctlEntryUsd != null ? s.ctlEntryUsd : cfg.TRIGGER_ENTRY_USD,
       exitUsd: s.ctlExitUsd != null ? s.ctlExitUsd : cfg.TRIGGER_EXIT_USD,
       inForce: { entry: s.hbEntryDelta, exit: s.hbExitDelta },         // what the bot is using right now
-      min: cfg.TRIGGER_MIN_USD, max: cfg.TRIGGER_MAX_USD,
+      min: cfg.TRIGGER_MIN_USD, max: cfg.TRIGGER_MAX_USD, step: cfg.TRIGGER_STEP_USD,
     },
     log: (s.ctlLog || []).slice(-20).reverse(),
     trades: orders.map((o) => ({ at: o.createdAt, side: o.side === 1 ? 'BUY' : 'SELL', price: o.realized_rate, usdc: o.amount, weth: o.quantity, profit: o.profit, pct: o.profit_pct, reason: o.exit_reason, gas: o.gas_fee, tx: o.tx_hash })),

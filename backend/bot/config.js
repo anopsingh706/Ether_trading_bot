@@ -279,7 +279,8 @@ module.exports = {
   TRIGGER_MODE:      ((process.env.BOT_TRIGGER_MODE || 'manual').trim().toLowerCase() === 'atr' ? 'atr' : 'manual'),
   TRIGGER_ENTRY_USD: num(process.env.BOT_TRIGGER_ENTRY_USD, 1),
   TRIGGER_EXIT_USD:  num(process.env.BOT_TRIGGER_EXIT_USD, 1),
-  TRIGGER_MIN_USD: 0.1, TRIGGER_MAX_USD: 100,               // dashboard input limits
+  TRIGGER_MIN_USD: num(process.env.BOT_TRIGGER_MIN_USD, 0.1), TRIGGER_MAX_USD: 100,   // dashboard input limits
+  TRIGGER_STEP_USD: num(process.env.BOT_TRIGGER_STEP_USD, 0.25),                    // dashboard +/− button step
 
   // ── Circuit breaker (stop NEW buys after repeated losses) ─────────────────────
   // Only blocks entries — an open position is still managed/exited normally. Each

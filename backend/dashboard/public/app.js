@@ -151,7 +151,7 @@
     const bump = (which, dir) => {
       if (!tDraft || !data) return;
       const k = which === 'entry' ? 'entryUsd' : 'exitUsd';
-      const v = Math.round((tDraft[k] + (dir === '+' ? STEP : -STEP)) * 100) / 100;
+      const v = Math.round((tDraft[k] + (dir === '+' ? 1 : -1) * (data.triggers.step || STEP)) * 100) / 100;
       tDraft[k] = Math.min(data.triggers.max, Math.max(data.triggers.min, v)); tDirty = true; render(data);
     };
     for (const b of document.querySelectorAll('[data-step]')) b.addEventListener('click', () => { const [w, dir] = b.dataset.step.split(':'); bump(w, dir); });
