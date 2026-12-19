@@ -59,7 +59,7 @@ const SECRET = (process.env.PAPER_SECRET || '').trim();
 const COOKIE = process.env.PAPER_COOKIE || 'eps';      // live uses 'eds' — never the same
 const SECURE_COOKIE = String(process.env.PAPER_COOKIE_SECURE || 'true').toLowerCase() !== 'false';
 const SESSION_H = 12;
-const LABEL = process.env.PAPER_LABEL || 'PAPER TEST';
+const LABEL = process.env.PAPER_LABEL || 'TESTING';
 const ENGINE = (process.env.PAPER_ENGINE || 'strategy').trim().toLowerCase();   // 'strategy' (real engine) | 'simple'
 const SIMPLE = ENGINE === 'simple';
 const USERS = [
@@ -93,7 +93,7 @@ function statusLine() {
       ? `SELL≤${fmt(Math.max(s.anchorPrice - engine._exitDelta(), s.entryRaw != null ? s.entryRaw - engine.stopUsd : -Infinity))} (trail ${fmt(s.anchorPrice - engine._exitDelta())} / stop ${fmt(s.entryRaw - engine.stopUsd)})`
       : `BUY≥${fmt(s.anchorPrice + engine._entryDelta())}`;
     const pnl = s.feesOn ? s.cumulativePnl : s.grossPnl;
-    return `${holding ? '⏳ HOLDING' : '⏳ WAITING'} | last ${fmt(feed.lastPrice)} | ${holding ? 'peak' : 'low'} ${fmt(s.anchorPrice)} | next ${next} | ${holding ? 'unreal ' + (unreal >= 0 ? '+' : '') + fmt(unreal) : 'flat'} | RT ${s.roundTrips} | PnL ${pnl >= 0 ? '+' : ''}${fmt(pnl)} (fees ${s.feesOn ? 'ON' : 'OFF'})${s.ctlPaused ? ' ⏸PAUSED' : ''} | PAPER`;
+    return `${holding ? '⏳ HOLDING' : '⏳ WAITING'} | last ${fmt(feed.lastPrice)} | ${holding ? 'peak' : 'low'} ${fmt(s.anchorPrice)} | next ${next} | ${holding ? 'unreal ' + (unreal >= 0 ? '+' : '') + fmt(unreal) : 'flat'} | RT ${s.roundTrips} | PnL ${pnl >= 0 ? '+' : ''}${fmt(pnl)} (fees ${s.feesOn ? 'ON' : 'OFF'})${s.ctlPaused ? ' ⏸PAUSED' : ''} | ${LABEL}`;
   }
   const s = S, tr = engine.lastTrend || {};
   const holding = s.position === 'IN_WETH';
@@ -102,7 +102,7 @@ function statusLine() {
   const next = holding ? `SELL≤${fmt(s.anchorPrice - xD)}` : `BUY≥${fmt(s.anchorPrice + eD)}`;
   const unreal = holding && feed.lastPrice ? feed.lastPrice * s.entryWeth - s.entryUsdt : null;
   return `${holding ? '⏳ HOLDING' : '⏳ WAITING'} | last ${fmt(feed.lastPrice)} | ${holding ? 'peak' : 'bot'} ${fmt(s.anchorPrice)} | trend ${!tr.ready ? 'warming' : tr.up ? 'up' : 'down'}${tr.ma ? ' MA' + fmt(tr.ma) : ''} | next ${next}` +
-    `${holding && cfg.EXIT_MODE === 'swing' ? ` stop≤${fmt(s.entryPrice * (1 - cfg.SWING_STOP_PCT / 100))}` : ''} | ${holding ? 'unreal ' + (unreal >= 0 ? '+' : '') + fmt(unreal) : 'flat'} | RT ${s.roundTrips} W${s.wins}/L${s.losses} | PnL ${s.cumulativePnl >= 0 ? '+' : ''}${fmt(s.cumulativePnl)}${S.ctlPaused ? ' ⏸PAUSED' : ''} | PAPER`;
+    `${holding && cfg.EXIT_MODE === 'swing' ? ` stop≤${fmt(s.entryPrice * (1 - cfg.SWING_STOP_PCT / 100))}` : ''} | ${holding ? 'unreal ' + (unreal >= 0 ? '+' : '') + fmt(unreal) : 'flat'} | RT ${s.roundTrips} W${s.wins}/L${s.losses} | PnL ${s.cumulativePnl >= 0 ? '+' : ''}${fmt(s.cumulativePnl)}${S.ctlPaused ? ' ⏸PAUSED' : ''} | ${LABEL}`;
 }
 
 // ── dashboard (same pages as live, served from memory) ───────────────────────
@@ -111,18 +111,21 @@ const page = (n) => {
   let t = fs.readFileSync(path.join(PUB, n), 'utf8');
   if (n === 'index.html' || n === 'login.html') {
     t = t.replace(/<title>Eather bot/, `<title>Eather ${LABEL}`)
-         .replace('Eather bot <span id="chain"', `Eather bot <span class="tag paper-tag">${LABEL} — paper money</span> <span id="chain"`)
+         .replace('Eather bot <span id="chain"', `Eather bot <span class="tag paper-tag">${LABEL} — no real money</span> <span id="chain"`)
          .replace('<h1>Eather bot</h1>', `<h1>Eather bot — ${LABEL}</h1>`)
-         .replace('Sign in to view the live trading bot.', 'Paper-trading test bot — no real money, separate from the live bot.');
+         .replace('Sign in to view the live trading bot.', `${LABEL} bot — no real money, separate from the live bot.`);
   }
-  if (n === 'app.js') {   // paper wallet has no gas balance: show USDC / WETH only
-    t = t.replace("· gas ${w.native.toFixed(5)} ETH${w.native < 0.0002 ? ' ⚠ low' : ''}`", "${w.native != null ? `· gas ${w.native.toFixed(5)} ETH` : '· paper'}`");
+  if (n === 'app.js') {   // test wallet has no gas balance: show USDC / WETH only
+    t = t.replace("· gas ${w.native.toFixed(5)} ETH${w.native < 0.0002 ? ' ⚠ low' : ''}`", "${w.native != null ? `· gas ${w.native.toFixed(5)} ETH` : '· " + LABEL.toLowerCase() + "'}`");
   }
   if (n === 'index.html') {
     t = t.replace('<button id="bSell"', '<button id="bFee" class="btn">💲 Fees: …</button>\n      <button id="bSell"')
          .replace('<script src="/app.js" defer></script>', '<script src="/app.js" defer></script>\n<script src="/paper.js" defer></script>')
          .replace('<p id="ctlMsg" class="msg"></p>', '<p id="feeInfo" class="muted small"></p>\n    <p id="ctlMsg" class="msg"></p>');
-    if (SIMPLE) t = t.replace(/No trades yet — [^<]*/, `No trades yet — simple strategy: buy when the price rises the buy $ off the low, sell when it falls the sell $ off the peak, or $${Number(process.env.PAPER_STOP_USD || 0.5).toFixed(2)} below the buy.`);
+    if (SIMPLE) {
+      const stop = Number(process.env.PAPER_STOP_USD || 0.5);
+      t = t.replace(/No trades yet — [^<]*/, `No trades yet — simple strategy: buy when the price rises the buy $ off the low, sell when it falls the sell $ off the peak${stop < 100000 ? `, or $${stop.toFixed(2)} below the buy` : ' (no stop-loss)'}.`);
+    }
   }
   if (n === 'app.css') t += '\n.paper-tag { background: #b45309; color: #fff; }\n';
   return t;
@@ -162,8 +165,8 @@ function status() {
   const today = s.trades.filter((o) => o.side === 'SELL' && new Date(o.at) >= midnight);
   const T = triggersFrom(s);
   return {
-    now: new Date(), chain: `${cfg.CHAIN_NAME} · ${LABEL}`, dex: 'Binance-priced (paper)', mode: 'sim', explorer: cfg.SCAN_TX_URL, wallet: null,
-    bot: { alive: true, halted: !!engine.halted, stopped: false, lastSeenS: 0, version: `${pkg.version}-paper`, exitMode: cfg.EXIT_MODE, stale: feed.isStale(), line: statusLine(), lastError: engine.lastError || null },
+    now: new Date(), chain: `${cfg.CHAIN_NAME} · ${LABEL}`, dex: `Binance-priced (${LABEL.toLowerCase()})`, mode: 'sim', explorer: cfg.SCAN_TX_URL, wallet: null,
+    bot: { alive: true, halted: !!engine.halted, stopped: false, lastSeenS: 0, version: `${pkg.version}-${LABEL.toLowerCase().replace(/\s+/g, '-')}`, exitMode: cfg.EXIT_MODE, stale: feed.isStale(), line: statusLine(), lastError: engine.lastError || null },
     price,
     position: s.position, entryPrice: s.entryPrice, entryWeth: s.entryWeth, entryUsdt: s.entryUsdt, entryAt: s.entryAt,
     unrealized: s.position === 'IN_WETH' && price ? (F ? price * s.entryWeth - s.entryUsdt : price * s.grossWeth - s.grossEntry) : null,
