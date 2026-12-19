@@ -5,8 +5,21 @@
   const $ = (id) => document.getElementById(id);
   let on = null, csrf = null;
 
+  const usd = (n) => (n < 0 ? '−' : '') + '$' + Math.abs(n).toFixed(2);
+  const sgn = (n) => (n >= 0 ? '+' : '−') + '$' + Math.abs(n).toFixed(2);
+  function showLp(lp) {
+    const tot = $('lpTotal'), sub = $('lpSub');
+    if (!tot || !lp) return;
+    if (!lp.started) { tot.textContent = usd(lp.capital); sub.textContent = `joins at the first trade · 50/50 ETH + USDC · ${lp.sharePct}% profit share`; return; }
+    tot.textContent = usd(lp.value);
+    sub.textContent = `${lp.usdc.toFixed(2)} USDC · ${lp.eth.toFixed(5)} ETH (${lp.ethPct.toFixed(0)}% ETH) · ` +
+      `P/L ${sgn(lp.pnl)} vs $${lp.capital} start · vs just holding ${sgn(lp.vsHodl)} · ` +
+      `${lp.sharePct}% profit share received ${usd(lp.shareReceived)} (above high-water mark ${usd(lp.hwm)}) · ${lp.trades} fills`;
+  }
+
   function show(st) {
     if (!st || !st.fees) return;
+    showLp(st.lp);
     on = st.fees.on; csrf = st.me && st.me.csrf;
     const b = $('bFee');
     if (!b) return;

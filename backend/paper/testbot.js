@@ -93,7 +93,9 @@ function statusLine() {
       ? `SELL≤${fmt(Math.max(s.anchorPrice - engine._exitDelta(), s.entryRaw != null ? s.entryRaw - engine.stopUsd : -Infinity))} (trail ${fmt(s.anchorPrice - engine._exitDelta())} / stop ${fmt(s.entryRaw - engine.stopUsd)})`
       : `BUY≥${fmt(s.anchorPrice + engine._entryDelta())}`;
     const pnl = s.feesOn ? s.cumulativePnl : s.grossPnl;
-    return `${holding ? '⏳ HOLDING' : '⏳ WAITING'} | last ${fmt(feed.lastPrice)} | ${holding ? 'peak' : 'low'} ${fmt(s.anchorPrice)} | next ${next} | ${holding ? 'unreal ' + (unreal >= 0 ? '+' : '') + fmt(unreal) : 'flat'} | RT ${s.roundTrips} | PnL ${pnl >= 0 ? '+' : ''}${fmt(pnl)} (fees ${s.feesOn ? 'ON' : 'OFF'})${s.ctlPaused ? ' ⏸PAUSED' : ''} | ${LABEL}`;
+    const lp = paperExec.lpView(s, feed.lastPrice);
+    const lpTxt = lp && lp.started ? ` | LP $${fmt(lp.value)} (share +${fmt(lp.shareReceived)})` : '';
+    return `${holding ? '⏳ HOLDING' : '⏳ WAITING'} | last ${fmt(feed.lastPrice)} | ${holding ? 'peak' : 'low'} ${fmt(s.anchorPrice)} | next ${next} | ${holding ? 'unreal ' + (unreal >= 0 ? '+' : '') + fmt(unreal) : 'flat'} | RT ${s.roundTrips} | PnL ${pnl >= 0 ? '+' : ''}${fmt(pnl)} (fees ${s.feesOn ? 'ON' : 'OFF'})${lpTxt}${s.ctlPaused ? ' ⏸PAUSED' : ''} | ${LABEL}`;
   }
   const s = S, tr = engine.lastTrend || {};
   const holding = s.position === 'IN_WETH';
@@ -119,6 +121,10 @@ const page = (n) => {
     t = t.replace("· gas ${w.native.toFixed(5)} ETH${w.native < 0.0002 ? ' ⚠ low' : ''}`", "${w.native != null ? `· gas ${w.native.toFixed(5)} ETH` : '· " + LABEL.toLowerCase() + "'}`");
   }
   if (n === 'index.html') {
+    if (paperExec.LP_ON) {   // LP (liquidity provider) card, after the circuit-breaker card
+      t = t.replace(/(<div class="card"><div class="label">Circuit breaker<\/div>[^\n]*<\/div><\/div>)/,
+        '$1\n    <div class="card"><div class="label">LP (liquidity provider)</div><div id="lpTotal" class="big">…</div><div id="lpSub" class="muted"></div></div>');
+    }
     t = t.replace('<button id="bSell"', '<button id="bFee" class="btn">💲 Fees: …</button>\n      <button id="bSell"')
          .replace('<script src="/app.js" defer></script>', '<script src="/app.js" defer></script>\n<script src="/paper.js" defer></script>')
          .replace('<p id="ctlMsg" class="msg"></p>', '<p id="feeInfo" class="muted small"></p>\n    <p id="ctlMsg" class="msg"></p>');
@@ -165,7 +171,7 @@ function status() {
   const today = s.trades.filter((o) => o.side === 'SELL' && new Date(o.at) >= midnight);
   const T = triggersFrom(s);
   return {
-    now: new Date(), chain: `${cfg.CHAIN_NAME} · ${LABEL}`, dex: `Binance-priced (${LABEL.toLowerCase()})`, mode: 'sim', explorer: cfg.SCAN_TX_URL, wallet: null,
+    now: new Date(), chain: `${cfg.CHAIN_NAME} · ${LABEL}`, dex: paperExec.LP_ON ? 'LP (liquidity provider) · market price · 0 fee' : `Binance-priced (${LABEL.toLowerCase()})`, mode: 'sim', explorer: cfg.SCAN_TX_URL, wallet: null,
     bot: { alive: true, halted: !!engine.halted, stopped: false, lastSeenS: 0, version: `${pkg.version}-${LABEL.toLowerCase().replace(/\s+/g, '-')}`, exitMode: cfg.EXIT_MODE, stale: feed.isStale(), line: statusLine(), lastError: engine.lastError || null },
     price,
     position: s.position, entryPrice: s.entryPrice, entryWeth: s.entryWeth, entryUsdt: s.entryUsdt, entryAt: s.entryAt,
@@ -173,6 +179,7 @@ function status() {
     pnl: { all: (F ? s.cumulativePnl : s.grossPnl) || 0, today: today.reduce((a, o) => a + (P(o) || 0), 0), todayTrades: today.length,
       wins: (F ? s.wins : s.gWins) || 0, losses: (F ? s.losses : s.gLosses) || 0, roundTrips: s.roundTrips || 0 },
     fees: { on: F, paid: s.feesPaid || 0, poolPct: paperExec.FEE * 100, gasUsd: paperExec.GAS, fillDelayS: paperExec.DELAY_MS / 1000 },
+    lp: paperExec.lpView(s, price),
     breaker: { enabled: SIMPLE ? false : cfg.CB_ENABLED, tripped: !!s.cbTripped, reason: s.cbReason, detail: s.cbDetail, at: s.cbTrippedAt, text: circuitBreaker.status(s),
       limits: { consec: cfg.CB_MAX_CONSEC_LOSSES, daily: cfg.CB_MAX_DAILY_LOSS_USD, drawdown: cfg.CB_MAX_DRAWDOWN_USD } },
     control: { paused: !!s.ctlPaused, sellPending: false, cbResetPending: false, unhaltPending: false },
